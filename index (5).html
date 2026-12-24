@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>乒乓球好好玩！</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自訂現代繁體中文字體堆疊與基礎設定 */
+        body {
+            font-family: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Heiti TC", sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+            background-color: #2f5e24;
+        }
+
+        /* 逼真草地背景容器（底層由 Canvas 繪製高解析度草皮、修剪條紋、野花與光影） */
+        #bg-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        /* 陽光微塵與自然光暈覆蓋層 */
+        .sunlight-overlay {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle at 18% 12%, rgba(255, 250, 205, 0.28) 0%, rgba(255, 248, 190, 0.08) 38%, rgba(12, 36, 10, 0.28) 100%);
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* 遊戲主層級 */
+        .app-layer {
+            position: relative;
+            z-index: 10;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 16px 16px;
+            box-sizing: border-box;
+        }
+
+        /* 球桌外框陰影與立體感容器 */
+        #table-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 960px;
+            aspect-ratio: 16 / 9;
+            max-height: 70vh;
+            border-radius: 18px;
+            /* 投射在草地上的自然深色陰影 */
+            box-shadow:
+                0 26px 48px -12px rgba(8, 26, 6, 0.72),
+                0 12px 20px -8px rgba(8, 26, 6, 0.55),
+                0 0 0 3px rgba(255, 255, 255, 0.22);
+            transition: transform 0.06s ease-out;
+        }
+
+        #table-wrapper.shake {
+            animation: tableShake 0.16s ease-in-out;
+        }
+
+        @keyframes tableShake {
+            0%, 100% { transform: translate(0, 0); }
+            25% { transform: translate(-3px, 2px); }
+            50% { transform: translate(3px, -2px); }
+            75% { transform: translate(-2px, -1px); }
+        }
+
+        #game-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            border-radius: 16px;
+            cursor: none;
+        }
+
+        /* 玻璃擬態卡片 */
+        .glass-card {
+            background: rgba(255, 255, 255, 0.90);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.75);
+            box-shadow: 0 20px 50px rgba(10, 32, 8, 0.35);
+        }
+
+        /* 按鈕立體與氣泡懸停特效 */
+        .game-btn {
+            transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+            position: relative;
+            overflow: hidden;
+        }
+        .game-btn:hover {
+            transform: translateY(-2px) scale(1.02);
+            filter: brightness(1.05);
+        }
+        .game-btn:active {
+            transform: translateY(1px) scale(0.98);
+        }
+
+        /* 得分與倒數彈出動畫 */
+        @keyframes popIn {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+            65% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+        }
+        .pop-message {
+            animation: popIn 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* 慶祝彩帶/花瓣 Canvas */
+        #fx-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 60;
+        }
+    </style>
+</head>
+<body>
+    <!-- 逼真青青草地背景 Canvas -->
+    <canvas id="bg-canvas"></canvas>
+    <!-- 陽光斑駁自然光影層 -->
+    <div class="sunlight-overlay"></div>
+    <!-- 勝利彩帶 / 花瓣特效層 -->
+    <canvas id="fx-canvas"></canvas>
+
+    <!-- 主介面層 -->
+    <div class="app-layer">
+        <!-- 頂部標題與計分板列 -->
+        <header class="w-full max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-4 px-2">
+            <!-- 標題區 -->
+            <div class="flex items-center gap-2.5 bg-white/85 backdrop-blur-md px-4 py-2 rounded-2xl shadow-lg border border-white/70">
+                <span class="text-2xl leading-none" aria-hidden="true">🏓</span>
+                <h1 class="text-xl sm:text-2xl font-extrabold tracking-wide text-emerald-900 drop-shadow-sm">
+                    乒乓球好好玩！
+                </h1>
+            </div>
+
+            <!-- 計分板（遊戲開始後凸顯） -->
+            <div id="scoreboard" class="flex items-center gap-3 sm:gap-5 bg-emerald-950/85 backdrop-blur-md text-white px-5 py-2 rounded-2xl shadow-xl border border-emerald-400/30">
+                <div class="flex flex-col items-center min-w-[58px]">
+                    <span class="text-[11px] font-semibold tracking-wider text-emerald-300">玩家</span>
+                    <span id="player-score" class="text-2xl sm:text-3xl font-black leading-none text-white tabular-nums">0</span>
+                </div>
+                <div class="flex flex-col items-center px-2 border-x border-white/15">
+                    <span id="difficulty-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-emerald-950 shadow-sm">
+                        未選擇
+                    </span>
+                    <span class="text-[10px] text-emerald-200/80 mt-0.5">先達 5 分獲勝</span>
+                </div>
+                <div class="flex flex-col items-center min-w-[58px]">
+                    <span class="text-[11px] font-semibold tracking-wider text-rose-300">電腦</span>
+                    <span id="ai-score" class="text-2xl sm:text-3xl font-black leading-none text-white tabular-nums">0</span>
+                </div>
+            </div>
+
+            <!-- 右側功能按鈕（靜音、規則） -->
+            <div class="flex items-center gap-2">
+                <button id="mute-btn" type="button" class="game-btn flex items-center gap-1.5 bg-white/85 hover:bg-white text-emerald-900 font-bold text-sm px-3.5 py-2 rounded-xl shadow-md border border-white/80 cursor-pointer" title="切換音效">
+                    <span id="mute-icon" class="text-base">🔊</span>
+                    <span id="mute-text" class="hidden sm:inline">音效開</span>
+                </button>
+                <button id="menu-btn" type="button" class="game-btn flex items-center gap-1.5 bg-white/85 hover:bg-white text-emerald-900 font-bold text-sm px-3.5 py-2 rounded-xl shadow-md border border-white/80 cursor-pointer" title="規則與難度">
+                    <span>📋</span>
+                    <span class="hidden sm:inline">規則/難度</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- 中央乒乓球桌容器 -->
+        <main class="w-full flex-1 flex items-center justify-center my-2">
+            <div id="table-wrapper">
+                <canvas id="game-canvas"></canvas>
+
+                <!-- 場上得分 / 發球倒數提示 -->
+                <div id="center-banner" class="hidden pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-6 py-3 rounded-2xl bg-emerald-950/85 backdrop-blur-sm text-white font-black text-2xl sm:text-4xl tracking-wider shadow-2xl border-2 border-amber-300/80 whitespace-nowrap z-20">
+                    準備發球
+                </div>
+            </div>
+        </main>
+
+        <!-- 底部操作提示列 -->
+        <footer class="w-full max-w-4xl flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm font-semibold text-white/95 drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]">
+            <span class="bg-black/25 backdrop-blur-sm px-3 py-1 rounded-full border border-white/15">🖱️ 滑鼠上下移動控制球拍</span>
+            <span class="bg-black/25 backdrop-blur-sm px-3 py-1 rounded-full border border-white/15">⌨️ 鍵盤 W / S 或 ↑ / ↓</span>
+            <span class="bg-black/25 backdrop-blur-sm px-3 py-1 rounded-full border border-white/15">📱 平板/手機支援觸控拖曳</span>
+        </footer>
+    </div>
+
+    <!-- 覆蓋層 1：遊玩規則與難度選擇 -->
+    <div id="start-modal" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-emerald-950/45 backdrop-blur-[3px]">
+        <div class="glass-card w-full max-w-xl rounded-3xl p-6 sm:p-8 text-emerald-950 max-h-[92vh] overflow-y-auto">
+            <div class="text-center mb-5">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-700 text-3xl shadow-lg mb-2.5">
+                    🏓
+                </div>
+                <h2 class="text-2xl sm:text-3xl font-black text-emerald-900 tracking-wide">
+                    乒乓球好好玩！
+                </h2>
+                <p class="text-sm text-emerald-700 font-medium mt-1">
+                    在陽光灑落的青青草地上，來一場痛快的單人對決吧！
+                </p>
+            </div>
+
+            <!-- 遊玩規則區塊 -->
+            <div class="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-4 sm:p-5 mb-6">
+                <h3 class="text-base font-extrabold text-emerald-900 flex items-center gap-2 mb-3">
+                    <span>📖</span> 遊玩規則
+                </h3>
+                <ul class="space-y-2 text-sm text-emerald-900/90 leading-relaxed">
+                    <li class="flex items-start gap-2">
+                        <span class="text-emerald-600 font-black">•</span>
+                        <span><strong>對戰模式</strong>：單人挑戰電腦 AI，<strong>先得 5 分者獲勝</strong>。</span>
+                    </li>
+                    <li class="flex items-start gap-2">
+                        <span class="text-emerald-600 font-black">•</span>
+                        <span><strong>球拍操作</strong>：使用 <strong>滑鼠上下移動</strong>、鍵盤 <strong>W / S</strong> 或 <strong>↑ / ↓</strong> 鍵，或於螢幕上<strong>觸控拖曳</strong>控制左側球拍。</span>
+                    </li>
+                    <li class="flex items-start gap-2">
+                        <span class="text-emerald-600 font-black">•</span>
+                        <span><strong>角度與加速</strong>：球拍邊緣擊球可打出更刁鑽的斜角，來回回合越久，球速會逐漸加快！</span>
+                    </li>
+                    <li class="flex items-start gap-2">
+                        <span class="text-emerald-600 font-black">•</span>
+                        <span><strong>勝負宣言</strong>：贏球有驚喜賀詞，輸球也有「溫馨」激勵等著你喔！</span>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- 難度選擇區塊 -->
+            <div>
+                <p class="text-center text-sm font-extrabold text-emerald-900 mb-3">
+                    請選擇難度並立即開始比賽：
+                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button type="button" data-diff="easy" class="diff-btn game-btn flex flex-col items-center justify-center p-4 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 text-white shadow-lg border-b-4 border-emerald-800 cursor-pointer">
+                        <span class="text-2xl mb-1">🌱</span>
+                        <span class="text-lg font-black">簡單</span>
+                        <span class="text-[11px] text-emerald-100 mt-0.5">輕鬆熱身・球速適中</span>
+                    </button>
+                    <button type="button" data-diff="normal" class="diff-btn game-btn flex flex-col items-center justify-center p-4 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 text-white shadow-lg border-b-4 border-orange-700 cursor-pointer">
+                        <span class="text-2xl mb-1">🔥</span>
+                        <span class="text-lg font-black">普通</span>
+                        <span class="text-[11px] text-amber-50 mt-0.5">實力均衡・推薦體驗</span>
+                    </button>
+                    <button type="button" data-diff="hard" class="diff-btn game-btn flex flex-col items-center justify-center p-4 rounded-2xl bg-gradient-to-b from-rose-500 to-red-700 text-white shadow-lg border-b-4 border-red-900 cursor-pointer">
+                        <span class="text-2xl mb-1">⚡</span>
+                        <span class="text-lg font-black">困難</span>
+                        <span class="text-[11px] text-rose-100 mt-0.5">極限反應・高手挑戰</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 覆蓋層 2：勝負結算畫面 -->
+    <div id="result-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-emerald-950/55 backdrop-blur-[4px]">
+        <div class="glass-card w-full max-w-lg rounded-3xl p-7 sm:p-9 text-center">
+            <div id="result-emoji" class="text-6xl mb-3 drop-shadow-sm">🏆</div>
+            <div id="result-score-pill" class="inline-block px-4 py-1 rounded-full bg-emerald-100 text-emerald-900 font-bold text-sm mb-4">
+                最終比數 5 : 2
+            </div>
+            <h2 id="result-title" class="text-2xl sm:text-3xl font-black leading-snug text-emerald-950 mb-6">
+                天蒼蒼，野茫茫，你贏了耶好棒棒！
+            </h2>
+            <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+                <button id="play-again-btn" type="button" class="game-btn w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-700 text-white font-black text-base shadow-lg border-b-4 border-emerald-900 cursor-pointer">
+                    🔄 再玩一次
+                </button>
+                <button id="change-diff-btn" type="button" class="game-btn w-full sm:w-auto px-6 py-3 rounded-2xl bg-white text-emerald-900 font-extrabold text-base shadow-md border-2 border-emerald-200 cursor-pointer">
+                    ⚙️ 重選難度 / 查看規則
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+           1. Web Audio API 即時音效合成系統（不依賴外部音檔）
+           ===================================================================== */
+        class SoundManager {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            ensureContext() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) {
+                        this.ctx = new AudioCtx();
+                    }
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+
+            toggleMute() {
+                this.muted = !this.muted;
+                return this.muted;
+            }
+
+            // 清脆乒乓球拍擊球聲「咚、噠」
+            playPaddleHit(isPlayer = true, speedRatio = 1) {
+                if (this.muted) return;
+                this.ensureContext();
+                if (!this.ctx) return;
+
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                const baseFreq = isPlayer ? 560 : 480;
+                const pitchBoost = Math.min(speedRatio * 140, 220);
+
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(baseFreq + pitchBoost, now);
+                osc.frequency.exponentialRampToValueAtTime(190, now + 0.065);
+
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(0.28, now + 0.005);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.08);
+            }
+
+            // 撞擊球桌邊緣聲
+            playWallBounce() {
+                if (this.muted) return;
+                this.ensureContext();
+                if (!this.ctx) return;
+
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(320, now);
+                osc.frequency.exponentialRampToValueAtTime(140, now + 0.05);
+
+                gain.gain.setValueAtTime(0.14, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.065);
+            }
+
+            // 得分提示音
+            playScore(playerScored) {
+                if (this.muted) return;
+                this.ensureContext();
+                if (!this.ctx) return;
+
+                const now = this.ctx.currentTime;
+                const notes = playerScored ? [523.25, 659.25, 783.99] : [330, 261.63];
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    const start = now + idx * 0.09;
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, start);
+                    gain.gain.setValueAtTime(0.001, start);
+                    gain.gain.linearRampToValueAtTime(0.18, start + 0.015);
+                    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(start);
+                    osc.stop(start + 0.24);
+                });
+            }
+
+            // 勝利或失敗結算音效
+            playEndGame(win) {
+                if (this.muted) return;
+                this.ensureContext();
+                if (!this.ctx) return;
+
+                const now = this.ctx.currentTime;
+                const melody = win
+                    ? [523.25, 659.25, 783.99, 1046.5]
+                    : [392.0, 349.23, 311.13, 261.63];
+
+                melody.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    const start = now + idx * 0.13;
+                    osc.type = win ? 'triangle' : 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, start);
+                    gain.gain.setValueAtTime(0.001, start);
+                    gain.gain.linearRampToValueAtTime(win ? 0.2 : 0.1, start + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(start);
+                    osc.stop(start + 0.45);
+                });
+            }
+        }
+
+        /* =====================================================================
+           2. 逼真青青草地背景繪製（Canvas 程序化紋理：修剪條紋、草葉筆觸、野花、陽光斑駁）
+           ===================================================================== */
+        function renderRealisticGrass() {
+            const canvas = document.getElementById('bg-canvas');
+            const ctx = canvas.getContext('2d');
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+
+            canvas.width = Math.floor(w * dpr);
+            canvas.height = Math.floor(h * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // 底層自然草地漸層
+            const baseGrad = ctx.createLinearGradient(0, 0, w, h);
+            baseGrad.addColorStop(0, '#4f8f34');
+            baseGrad.addColorStop(0.5, '#3f7b29');
+            baseGrad.addColorStop(1, '#2c5b1c');
+            ctx.fillStyle = baseGrad;
+            ctx.fillRect(0, 0, w, h);
+
+            // 草坪修剪斜向條紋（球場質感）
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(-0.18);
+            const stripeW = 92;
+            const diag = Math.hypot(w, h) + 200;
+            for (let x = -diag / 2; x < diag / 2; x += stripeW) {
+                ctx.fillStyle = Math.floor((x + diag) / stripeW) % 2 === 0
+                    ? 'rgba(130, 200, 72, 0.14)'
+                    : 'rgba(20, 58, 16, 0.12)';
+                ctx.fillRect(x, -diag / 2, stripeW, diag);
+            }
+            ctx.restore();
+
+            // 陽光斑駁（柔和亮斑與樹蔭暗斑）
+            for (let i = 0; i < 18; i++) {
+                const rx = ((i * 197.3) % 100) / 100 * w;
+                const ry = ((i * 311.7) % 100) / 100 * h;
+                const rad = 110 + (i % 5) * 65;
+                const isLight = i % 2 === 0;
+                const g = ctx.createRadialGradient(rx, ry, 10, rx, ry, rad);
+                if (isLight) {
+                    g.addColorStop(0, 'rgba(218, 248, 130, 0.14)');
+                    g.addColorStop(1, 'rgba(218, 248, 130, 0)');
+                } else {
+                    g.addColorStop(0, 'rgba(15, 42, 12, 0.14)');
+                    g.addColorStop(1, 'rgba(15, 42, 12, 0)');
+                }
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // 密集草葉筆觸（擬真草皮紋理）
+            const seedRand = (s) => {
+                const x = Math.sin(s * 12.9898 + 78.233) * 43758.5453;
+                return x - Math.floor(x);
+            };
+            const bladeCount = Math.min(Math.floor((w * h) / 115), 11500);
+            ctx.lineCap = 'round';
+            const greens = ['#265319', '#316820', '#44842c', '#589b37', '#6fb344', '#86c652'];
+
+            for (let i = 0; i < bladeCount; i++) {
+                const x = seedRand(i * 1.1) * w;
+                const y = seedRand(i * 2.3 + 5) * h;
+                const len = 7 + seedRand(i * 3.7) * 14;
+                const tilt = (seedRand(i * 4.9) - 0.5) * 10;
+                ctx.strokeStyle = greens[Math.floor(seedRand(i * 6.1) * greens.length)];
+                ctx.globalAlpha = 0.38 + seedRand(i * 7.3) * 0.42;
+                ctx.lineWidth = 1.1 + seedRand(i * 8.2) * 1.3;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.quadraticCurveTo(x + tilt * 0.45, y - len * 0.55, x + tilt, y - len);
+                ctx.stroke();
+            }
+
+            // 點綴微小三葉草與小白花 / 小黃花
+            ctx.globalAlpha = 0.92;
+            const flowerCount = Math.min(Math.floor((w * h) / 18000), 75);
+            for (let i = 0; i < flowerCount; i++) {
+                const fx = seedRand(i * 11.4 + 90) * w;
+                const fy = seedRand(i * 13.8 + 42) * h;
+                const type = seedRand(i * 17.2);
+
+                if (type < 0.52) {
+                    // 小白雛菊
+                    ctx.fillStyle = 'rgba(255, 255, 245, 0.88)';
+                    for (let p = 0; p < 5; p++) {
+                        const ang = (p * Math.PI * 2) / 5;
+                        ctx.beginPath();
+                        ctx.arc(fx + Math.cos(ang) * 2.8, fy + Math.sin(ang) * 2.8, 1.9, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.fillStyle = '#facc15';
+                    ctx.beginPath();
+                    ctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (type < 0.8) {
+                    // 小黃野花
+                    ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
+                    ctx.beginPath();
+                    ctx.arc(fx, fy, 2.8, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    // 鮮嫩三葉草
+                    ctx.fillStyle = 'rgba(92, 168, 52, 0.72)';
+                    for (let l = 0; l < 3; l++) {
+                        const ang = (l * Math.PI * 2) / 3 + 0.3;
+                        ctx.beginPath();
+                        ctx.arc(fx + Math.cos(ang) * 3.1, fy + Math.sin(ang) * 3.1, 2.5, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        /* =====================================================================
+           3. 勝利慶祝彩帶 / 花瓣特效 Canvas
+           ===================================================================== */
+        class ConfettiFX {
+            constructor(canvas) {
+                this.canvas = canvas;
+                this.ctx = canvas.getContext('2d');
+                this.particles = [];
+                this.running = false;
+                this.resize();
+            }
+
+            resize() {
+                this.canvas.width = window.innerWidth;
+                this.canvas.height = window.innerHeight;
+            }
+
+            start() {
+                this.particles = [];
+                const colors = ['#fde047', '#4ade80', '#f472b6', '#60a5fa', '#ffffff', '#fb923c'];
+                for (let i = 0; i < 110; i++) {
+                    this.particles.push({
+                        x: Math.random() * this.canvas.width,
+                        y: -20 - Math.random() * this.canvas.height * 0.6,
+                        w: 7 + Math.random() * 7,
+                        h: 5 + Math.random() * 6,
+                        vx: (Math.random() - 0.5) * 2.6,
+                        vy: 2.2 + Math.random() * 3.2,
+                        rot: Math.random() * Math.PI * 2,
+                        vRot: (Math.random() - 0.5) * 0.14,
+                        color: colors[Math.floor(Math.random() * colors.length)]
+                    });
+                }
+                if (!this.running) {
+                    this.running = true;
+                    this.loop();
+                }
+            }
+
+            stop() {
+                this.running = false;
+                this.particles = [];
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+            }
+
+            loop() {
+                if (!this.running) return;
+                const ctx = this.ctx;
+                ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+                for (const p of this.particles) {
+                    p.x += p.vx + Math.sin(p.y * 0.02) * 0.6;
+                    p.y += p.vy;
+                    p.rot += p.vRot;
+                    if (p.y > this.canvas.height + 20) {
+                        p.y = -15;
+                        p.x = Math.random() * this.canvas.width;
+                    }
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rot);
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+                    ctx.restore();
+                }
+                requestAnimationFrame(() => this.loop());
+            }
+        }
+
+        /* =====================================================================
+           4. 乒乓球遊戲主邏輯
+           ===================================================================== */
+        const WIN_SCORE = 5;
+        const LOGICAL_W = 960;
+        const LOGICAL_H = 540;
+
+        // 三種難度參數配置
+        const DIFFICULTIES = {
+            easy: {
+                label: '簡單',
+                badgeClass: 'bg-emerald-400 text-emerald-950',
+                aiSpeed: 4.1,
+                aiError: 46,
+                aiReactDelay: 0.22,
+                ballBaseSpeed: 6.2,
+                ballMaxSpeed: 10.5,
+                speedStep: 0.28
+            },
+            normal: {
+                label: '普通',
+                badgeClass: 'bg-amber-400 text-emerald-950',
+                aiSpeed: 6.2,
+                aiError: 22,
+                aiReactDelay: 0.1,
+                ballBaseSpeed: 7.4,
+                ballMaxSpeed: 13.0,
+                speedStep: 0.42
+            },
+            hard: {
+                label: '困難',
+                badgeClass: 'bg-rose-500 text-white',
+                aiSpeed: 8.6,
+                aiError: 7,
+                aiReactDelay: 0.02,
+                ballBaseSpeed: 8.8,
+                ballMaxSpeed: 15.8,
+                speedStep: 0.56
+            }
+        };
+
+        const sound = new SoundManager();
+        const fx = new ConfettiFX(document.getElementById('fx-canvas'));
+
+        const tableWrapper = document.getElementById('table-wrapper');
+        const gameCanvas = document.getElementById('game-canvas');
+        const ctx = gameCanvas.getContext('2d');
+
+        // UI 元素
+        const playerScoreEl = document.getElementById('player-score');
+        const aiScoreEl = document.getElementById('ai-score');
+        const diffBadgeEl = document.getElementById('difficulty-badge');
+        const centerBannerEl = document.getElementById('center-banner');
+        const startModal = document.getElementById('start-modal');
+        const resultModal = document.getElementById('result-modal');
+        const resultEmojiEl = document.getElementById('result-emoji');
+        const resultScorePillEl = document.getElementById('result-score-pill');
+        const resultTitleEl = document.getElementById('result-title');
+        const muteBtn = document.getElementById('mute-btn');
+        const muteIcon = document.getElementById('mute-icon');
+        const muteText = document.getElementById('mute-text');
+
+        // 遊戲狀態
+        let currentDiffKey = 'normal';
+        let currentDiff = DIFFICULTIES.normal;
+        let gameState = 'menu'; // menu | countdown | playing | ended
+        let playerScore = 0;
+        let aiScore = 0;
+        let rallyHits = 0;
+        let countdownTimer = 0;
+        let countdownText = '';
+        let aiTargetOffset = 0;
+        let aiOffsetTimer = 0;
+        let playerGlow = 0;
+        let aiGlow = 0;
+        let trail = [];
+
+        // 球拍與乒乓球物件（邏輯座標系 960 x 540）
+        const paddleW = 16;
+        const paddleH = 98;
+        const player = { x: 30, y: LOGICAL_H / 2 - paddleH / 2, w: paddleW, h: paddleH, speed: 9.2 };
+        const ai = { x: LOGICAL_W - 30 - paddleW, y: LOGICAL_H / 2 - paddleH / 2, w: paddleW, h: paddleH };
+        const ball = { x: LOGICAL_W / 2, y: LOGICAL_H / 2, r: 10.5, vx: 7, vy: 0 };
+
+        // 鍵盤輸入狀態
+        const keys = { up: false, down: false };
+
+        function resizeGameCanvas() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            gameCanvas.width = LOGICAL_W * dpr;
+            gameCanvas.height = LOGICAL_H * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function showBanner(text, duration = 0) {
+            centerBannerEl.textContent = text;
+            centerBannerEl.classList.remove('hidden', 'pop-message');
+            void centerBannerEl.offsetWidth;
+            centerBannerEl.classList.add('pop-message');
+            if (duration > 0) {
+                setTimeout(() => {
+                    if (gameState !== 'countdown') {
+                        centerBannerEl.classList.add('hidden');
+                    }
+                }, duration);
+            }
+        }
+
+        function hideBanner() {
+            centerBannerEl.classList.add('hidden');
+        }
+
+        function triggerTableShake() {
+            tableWrapper.classList.remove('shake');
+            void tableWrapper.offsetWidth;
+            tableWrapper.classList.add('shake');
+        }
+
+        function updateScoreboard() {
+            playerScoreEl.textContent = playerScore;
+            aiScoreEl.textContent = aiScore;
+            diffBadgeEl.textContent = currentDiff.label;
+            diffBadgeEl.className = `text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm ${currentDiff.badgeClass}`;
+        }
+
+        function startMatch(diffKey) {
+            currentDiffKey = diffKey || currentDiffKey;
+            currentDiff = DIFFICULTIES[currentDiffKey];
+            playerScore = 0;
+            aiScore = 0;
+            rallyHits = 0;
+            player.y = LOGICAL_H / 2 - paddleH / 2;
+            ai.y = LOGICAL_H / 2 - paddleH / 2;
+            trail = [];
+            fx.stop();
+            startModal.classList.add('hidden');
+            resultModal.classList.add('hidden');
+            updateScoreboard();
+            sound.ensureContext();
+            prepareServe(Math.random() > 0.5 ? 1 : -1, '準備發球！');
+        }
+
+        function prepareServe(direction, label) {
+            gameState = 'countdown';
+            ball.x = LOGICAL_W / 2;
+            ball.y = LOGICAL_H / 2;
+            ball.vx = 0;
+            ball.vy = 0;
+            trail = [];
+            rallyHits = 0;
+            aiTargetOffset = (Math.random() - 0.5) * currentDiff.aiError * 2;
+            countdownTimer = 95; // 約 1.5 秒倒數
+            countdownText = label || '發球！';
+            ball.nextDir = direction;
+            showBanner(countdownText);
+        }
+
+        function launchBall() {
+            const angle = (Math.random() * 0.52 - 0.26);
+            const speed = currentDiff.ballBaseSpeed;
+            ball.vx = Math.cos(angle) * speed * (ball.nextDir || 1);
+            ball.vy = Math.sin(angle) * speed;
+            gameState = 'playing';
+            hideBanner();
+        }
+
+        function finishGame(playerWon) {
+            gameState = 'ended';
+            hideBanner();
+            sound.playEndGame(playerWon);
+            resultScorePillEl.textContent = `最終比數  玩家 ${playerScore} : ${aiScore} 電腦`;
+
+            if (playerWon) {
+                resultEmojiEl.textContent = '🏆';
+                resultTitleEl.textContent = '天蒼蒼，野茫茫，你贏了耶好棒棒！';
+                resultTitleEl.className = 'text-2xl sm:text-3xl font-black leading-snug text-emerald-800 mb-6';
+                fx.start();
+            } else {
+                resultEmojiEl.textContent = '😅';
+                resultTitleEl.textContent = '天蒼蒼，野茫茫，菜就多練知道嗎?';
+                resultTitleEl.className = 'text-2xl sm:text-3xl font-black leading-snug text-rose-700 mb-6';
+                fx.stop();
+            }
+            resultModal.classList.remove('hidden');
+        }
+
+        /* -------------------- 輸入控制（滑鼠 / 觸控 / 鍵盤） -------------------- */
+        function setPlayerPaddleByClientY(clientY) {
+            const rect = gameCanvas.getBoundingClientRect();
+            const relY = ((clientY - rect.top) / rect.height) * LOGICAL_H;
+            player.y = Math.max(8, Math.min(LOGICAL_H - player.h - 8, relY - player.h / 2));
+        }
+
+        gameCanvas.addEventListener('mousemove', (e) => {
+            if (gameState === 'playing' || gameState === 'countdown') {
+                setPlayerPaddleByClientY(e.clientY);
+            }
+        });
+
+        gameCanvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length > 0 && (gameState === 'playing' || gameState === 'countdown')) {
+                setPlayerPaddleByClientY(e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        gameCanvas.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0 && (gameState === 'playing' || gameState === 'countdown')) {
+                setPlayerPaddleByClientY(e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+                keys.up = true;
+                e.preventDefault();
+            } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+                keys.down = true;
+                e.preventDefault();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') keys.up = false;
+            if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') keys.down = false;
+        });
+
+        // 按鈕事件
+        document.querySelectorAll('.diff-btn').forEach((btn) => {
+            btn.addEventListener('click', () => startMatch(btn.dataset.diff));
+        });
+
+        document.getElementById('play-again-btn').addEventListener('click', () => startMatch(currentDiffKey));
+
+        document.getElementById('change-diff-btn').addEventListener('click', () => {
+            fx.stop();
+            resultModal.classList.add('hidden');
+            startModal.classList.remove('hidden');
+            gameState = 'menu';
+        });
+
+        document.getElementById('menu-btn').addEventListener('click', () => {
+            fx.stop();
+            resultModal.classList.add('hidden');
+            startModal.classList.remove('hidden');
+            gameState = 'menu';
+        });
+
+        muteBtn.addEventListener('click', () => {
+            const muted = sound.toggleMute();
+            muteIcon.textContent = muted ? '🔇' : '🔊';
+            muteText.textContent = muted ? '已靜音' : '音效開';
+        });
+
+        /* -------------------- 物理更新 -------------------- */
+        function update() {
+            // 鍵盤平滑移動玩家球拍
+            if (gameState === 'playing' || gameState === 'countdown') {
+                if (keys.up) player.y -= player.speed;
+                if (keys.down) player.y += player.speed;
+                player.y = Math.max(8, Math.min(LOGICAL_H - player.h - 8, player.y));
+            }
+
+            // 光暈衰減
+            if (playerGlow > 0) playerGlow = Math.max(0, playerGlow - 0.06);
+            if (aiGlow > 0) aiGlow = Math.max(0, aiGlow - 0.06);
+
+            if (gameState === 'countdown') {
+                countdownTimer--;
+                if (countdownTimer <= 60 && countdownTimer > 30) {
+                    if (countdownText !== '2') { countdownText = '2'; showBanner('2'); }
+                } else if (countdownTimer <= 30 && countdownTimer > 0) {
+                    if (countdownText !== '1') { countdownText = '1'; showBanner('1'); }
+                } else if (countdownTimer <= 0) {
+                    launchBall();
+                }
+                return;
+            }
+
+            if (gameState !== 'playing') return;
+
+            // 記錄拖尾殘影
+            trail.push({ x: ball.x, y: ball.y });
+            if (trail.length > 10) trail.shift();
+
+            // 移動乒乓球
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            // 上下邊界反彈
+            if (ball.y - ball.r < 12) {
+                ball.y = 12 + ball.r;
+                ball.vy = -ball.vy;
+                sound.playWallBounce();
+            } else if (ball.y + ball.r > LOGICAL_H - 12) {
+                ball.y = LOGICAL_H - 12 - ball.r;
+                ball.vy = -ball.vy;
+                sound.playWallBounce();
+            }
+
+            // 電腦 AI 追蹤邏輯（依難度決定反應與誤差）
+            aiOffsetTimer++;
+            if (aiOffsetTimer > 28) {
+                aiOffsetTimer = 0;
+                aiTargetOffset = (Math.random() - 0.5) * currentDiff.aiError * 2;
+            }
+            const aiCenter = ai.y + ai.h / 2;
+            const targetY = ball.vx > 0
+                ? ball.y + aiTargetOffset
+                : LOGICAL_H / 2;
+            const diff = targetY - aiCenter;
+            if (Math.abs(diff) > 6) {
+                const moveStep = Math.min(Math.abs(diff) * (1 - currentDiff.aiReactDelay * 0.5), currentDiff.aiSpeed);
+                ai.y += Math.sign(diff) * moveStep;
+            }
+            ai.y = Math.max(8, Math.min(LOGICAL_H - ai.h - 8, ai.y));
+
+            // 玩家球拍碰撞偵測
+            if (
+                ball.vx < 0 &&
+                ball.x - ball.r <= player.x + player.w &&
+                ball.x + ball.r >= player.x &&
+                ball.y + ball.r >= player.y &&
+                ball.y - ball.r <= player.y + player.h
+            ) {
+                const hitNorm = (ball.y - (player.y + player.h / 2)) / (player.h / 2); // -1 ~ 1
+                const bounceAngle = hitNorm * (Math.PI / 3.4);
+                rallyHits++;
+                const speed = Math.min(currentDiff.ballBaseSpeed + rallyHits * currentDiff.speedStep, currentDiff.ballMaxSpeed);
+                ball.x = player.x + player.w + ball.r;
+                ball.vx = Math.cos(bounceAngle) * speed;
+                ball.vy = Math.sin(bounceAngle) * speed;
+                playerGlow = 1;
+                sound.playPaddleHit(true, speed / currentDiff.ballMaxSpeed);
+                triggerTableShake();
+            }
+
+            // 電腦球拍碰撞偵測
+            if (
+                ball.vx > 0 &&
+                ball.x + ball.r >= ai.x &&
+                ball.x - ball.r <= ai.x + ai.w &&
+                ball.y + ball.r >= ai.y &&
+                ball.y - ball.r <= ai.y + ai.h
+            ) {
+                const hitNorm = (ball.y - (ai.y + ai.h / 2)) / (ai.h / 2);
+                const bounceAngle = hitNorm * (Math.PI / 3.4);
+                rallyHits++;
+                const speed = Math.min(currentDiff.ballBaseSpeed + rallyHits * currentDiff.speedStep, currentDiff.ballMaxSpeed);
+                ball.x = ai.x - ball.r;
+                ball.vx = -Math.cos(bounceAngle) * speed;
+                ball.vy = Math.sin(bounceAngle) * speed;
+                aiGlow = 1;
+                sound.playPaddleHit(false, speed / currentDiff.ballMaxSpeed);
+            }
+
+            // 得分判斷
+            if (ball.x + ball.r < 0) {
+                aiScore++;
+                updateScoreboard();
+                sound.playScore(false);
+                if (aiScore >= WIN_SCORE) {
+                    finishGame(false);
+                } else {
+                    prepareServe(-1, '電腦得分！');
+                }
+            } else if (ball.x - ball.r > LOGICAL_W) {
+                playerScore++;
+                updateScoreboard();
+                sound.playScore(true);
+                if (playerScore >= WIN_SCORE) {
+                    finishGame(true);
+                } else {
+                    prepareServe(1, '玩家得分！');
+                }
+            }
+        }
+
+        /* -------------------- 繪製乒乓球桌、球拍與球 -------------------- */
+        function drawRoundedRect(x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        }
+
+        function draw() {
+            // 1. 經典深藍乒乓球桌桌面（帶柔和光影漸層）
+            const tableGrad = ctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+            tableGrad.addColorStop(0, '#0f3c6e');
+            tableGrad.addColorStop(0.5, '#134b85');
+            tableGrad.addColorStop(1, '#0b2d52');
+            ctx.fillStyle = tableGrad;
+            drawRoundedRect(0, 0, LOGICAL_W, LOGICAL_H, 16);
+            ctx.fill();
+
+            // 桌面微微反光（模擬陽光斜射）
+            const sheen = ctx.createLinearGradient(0, 0, LOGICAL_W * 0.85, LOGICAL_H * 0.65);
+            sheen.addColorStop(0, 'rgba(255, 255, 255, 0.12)');
+            sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.02)');
+            sheen.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
+            ctx.fillStyle = sheen;
+            drawRoundedRect(0, 0, LOGICAL_W, LOGICAL_H, 16);
+            ctx.fill();
+
+            // 2. 白色球桌邊線與中線
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+            ctx.lineWidth = 6;
+            drawRoundedRect(10, 10, LOGICAL_W - 20, LOGICAL_H - 20, 10);
+            ctx.stroke();
+
+            // 橫向中線（雙打分界）
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(10, LOGICAL_H / 2);
+            ctx.lineTo(LOGICAL_W - 10, LOGICAL_H / 2);
+            ctx.stroke();
+
+            // 中央球網（立體虛線陰影）
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+            ctx.fillRect(LOGICAL_W / 2 - 2, 0, 12, LOGICAL_H);
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([12, 8]);
+            ctx.beginPath();
+            ctx.moveTo(LOGICAL_W / 2, 6);
+            ctx.lineTo(LOGICAL_W / 2, LOGICAL_H - 6);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // 網柱兩側小圓頭
+            ctx.fillStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.arc(LOGICAL_W / 2, 10, 7, 0, Math.PI * 2);
+            ctx.arc(LOGICAL_W / 2, LOGICAL_H - 10, 7, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 3. 乒乓球拖尾殘影
+            for (let i = 0; i < trail.length; i++) {
+                const pt = trail[i];
+                const alpha = (i + 1) / trail.length * 0.35;
+                const rad = ball.r * (0.45 + (i / trail.length) * 0.5);
+                ctx.fillStyle = `rgba(255, 232, 130, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // 4. 繪製玩家球拍（左側：鮮明翠綠/紅邊球拍）
+            ctx.save();
+            if (playerGlow > 0) {
+                ctx.shadowColor = '#4ade80';
+                ctx.shadowBlur = 22 * playerGlow;
+            } else {
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = 4;
+                ctx.shadowOffsetY = 4;
+            }
+            const pGrad = ctx.createLinearGradient(player.x, player.y, player.x + player.w, player.y + player.h);
+            pGrad.addColorStop(0, '#34d399');
+            pGrad.addColorStop(1, '#059669');
+            ctx.fillStyle = pGrad;
+            drawRoundedRect(player.x, player.y, player.w, player.h, 8);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.restore();
+
+            // 5. 繪製電腦球拍（右側：活力珊瑚紅球拍）
+            ctx.save();
+            if (aiGlow > 0) {
+                ctx.shadowColor = '#fb7185';
+                ctx.shadowBlur = 22 * aiGlow;
+            } else {
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = -4;
+                ctx.shadowOffsetY = 4;
+            }
+            const aGrad = ctx.createLinearGradient(ai.x, ai.y, ai.x + ai.w, ai.y + ai.h);
+            aGrad.addColorStop(0, '#fb7185');
+            aGrad.addColorStop(1, '#e11d48');
+            ctx.fillStyle = aGrad;
+            drawRoundedRect(ai.x, ai.y, ai.w, ai.h, 8);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.restore();
+
+            // 6. 繪製乒乓球（立體球體 + 桌面陰影）
+            ctx.save();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+            ctx.beginPath();
+            ctx.ellipse(ball.x + 5, ball.y + 7, ball.r * 0.9, ball.r * 0.72, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            const ballGrad = ctx.createRadialGradient(ball.x - 3.5, ball.y - 3.5, 1.5, ball.x, ball.y, ball.r);
+            ballGrad.addColorStop(0, '#ffffff');
+            ballGrad.addColorStop(0.55, '#fff3b0');
+            ballGrad.addColorStop(1, '#f59e0b');
+            ctx.fillStyle = ballGrad;
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.addEventListener('resize', () => {
+            renderRealisticGrass();
+            fx.resize();
+        });
+
+        window.onload = function () {
+            renderRealisticGrass();
+            resizeGameCanvas();
+            draw();
+            gameLoop();
+        };
+    </script>
+</body>
+</html>
